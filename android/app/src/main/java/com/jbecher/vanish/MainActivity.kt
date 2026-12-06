@@ -55,6 +55,7 @@ private val Dim = Color.White.copy(alpha = .6f)
 
 private val scheme = darkColorScheme(
     primary = Mint, onPrimary = Bg, secondary = Amber, background = Bg, surface = Bg,
+    onBackground = Color(0xFFE6EDF3), onSurface = Color(0xFFE6EDF3), onSurfaceVariant = Color(0xFFB4BDC8),
     surfaceVariant = CardBg, surfaceContainer = CardBg, surfaceContainerHigh = CardBg, error = Coral,
 )
 
@@ -64,7 +65,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MaterialTheme(colorScheme = scheme) { App(vm) } }
+        setContent {
+            MaterialTheme(colorScheme = scheme) {
+                // Root surface: dark background and light text for every screen, setup included.
+                Surface(color = Bg, contentColor = Color(0xFFE6EDF3)) { App(vm) }
+            }
+        }
     }
 }
 
