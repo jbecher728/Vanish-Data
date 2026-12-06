@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -88,6 +89,8 @@ private fun App(vm: MainViewModel) {
     val context = LocalContext.current
     var tab by rememberSaveable { mutableStateOf(Tab.Home) }
     var settings by rememberSaveable { mutableStateOf(false) }
+    var about by rememberSaveable { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
 
     val askNotify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(vm.setupDone) {
@@ -96,7 +99,13 @@ private fun App(vm: MainViewModel) {
     vm.toast?.let { msg -> LaunchedEffect(msg) { Toast.makeText(context, msg, Toast.LENGTH_LONG).show(); vm.toast = null } }
 
     if (!vm.setupDone || settings) {
+        BackHandler(enabled = vm.setupDone && settings) { settings = false }
         SetupScreen(vm, first = !vm.setupDone, onClose = { settings = false })
+        return
+    }
+    if (about) {
+        BackHandler { about = false }
+        AboutScreen(onClose = { about = false })
         return
     }
 
@@ -107,7 +116,21 @@ private fun App(vm: MainViewModel) {
                 title = { Text("Vanish", fontWeight = FontWeight.Bold) },
                 actions = {
                     IconButton(onClick = { vm.refresh() }) { Icon(Icons.Filled.Refresh, "Refresh") }
-                    IconButton(onClick = { settings = true }) { Icon(Icons.Filled.Settings, "Settings") }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Menu") }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Settings") },
+                                leadingIcon = { Icon(Icons.Filled.Settings, null) },
+                                onClick = { menu = false; settings = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("About & help") },
+                                leadingIcon = { Icon(Icons.Filled.Info, null) },
+                                onClick = { menu = false; about = true },
+                            )
+                        }
+                    }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Bg),
             )
@@ -680,4 +703,113 @@ private fun Field(value: String, onChange: (String) -> Unit, label: String, type
 private fun appVersion(): String {
     val context = LocalContext.current
     return runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+}
+
+// ---------------------------------------------------------------- About & help
+
+private const val HARBOR_URL = "https://jbecher728.github.io/Harbor/"
+private const val SOURCE_URL = "https://github.com/jbecher728/Vanish-Data"
+
+private val HOW_IT_WORKS = listOf(
+    "Finds the brokers" to "Vanish keeps a list of data brokers from public registries (California's broker registry and others), plus big companies like Google, Meta and Amazon.",
+    "Writes the letters" to "Each broker gets a deletion and opt-out letter that quotes the privacy law where you live. It gives them only your name, email and city.",
+    "Sends them from your email" to "Letters go out from your own mailbox, a few at a time, so replies come straight back to you.",
+    "Reads the replies" to "Vanish reads only mail carrying its reference codes, works out what each broker said, and writes the answer when one is needed.",
+    "Chases late brokers" to "Brokers usually have 30 to 45 days to answer. Late ones get a reminder, then a final notice, and Vanish tells you where to complain about any that refuse.",
+    "Runs on its own" to "Weekly or daily, as set in Settings. Everything it knows about you stays on this phone.",
+)
+
+private val FAQS = listOf(
+    "What do I need to set it up?" to
+        "Your name, email, city and state, plus an app password for your email. An app password is a separate password just for Vanish: it can send and read mail but can't change your account, and you can delete it any time.",
+    "Google says app passwords are \"not available for your account\"" to
+        "Turn on 2-Step Verification first: Google Account → Security & sign-in → 2-Step Verification. Then open myaccount.google.com/apppasswords again. If 2-Step Verification is already on, add a phone number as a method; app passwords don't work when security keys are the only method.",
+    "It says the mail server hung up at sign-in" to
+        "Gmail does that when the password is wrong. Make a new app password while signed in to the same Gmail account, paste it in Settings, tap Save, then Settings → Test email connection.",
+    "Should I give Vanish my normal Gmail password?" to
+        "No, never. Use an app password. It's stored encrypted on this phone and only ever sent to your own mail provider.",
+    "I use an address like me+vanish@gmail.com" to
+        "That's fine. Vanish signs in with the plain address and still sends from the +vanish one, so replies are easy to filter.",
+    "Some brokers say \"use our web form\"" to
+        "They show up under Brokers → Forms. Open the form, use the copy buttons for your details, submit it, then tap \"I submitted it\".",
+    "A broker wants a photo ID" to
+        "Don't send one. Tap \"Wants ID\" on that form and Vanish carries on by email, or tells you where to complain.",
+    "Does a sent letter mean my data is gone?" to
+        "No. \"Deleted\" only appears once a broker says so. Many re-collect data later, so Vanish asks again after a while.",
+    "Automatic runs seem late" to
+        "Android delays background work to save battery. Opening Vanish or tapping Run now always works. Battery settings → Vanish → Unrestricted makes scheduled runs more reliable.",
+    "What leaves my phone?" to
+        "Letters to brokers (your name, email and city), your mail sign-in to your own provider, your email addresses to XposedOrNot for breach checks, and the first 5 characters of a scrambled password when you check one. Nothing goes to me or any Vanish server; there isn't one.",
+    "How do I get updates?" to
+        "Download the newest APK from Releases on GitHub and install it over this one. Your data and settings stay.",
+    "How do I remove everything?" to
+        "Settings → Delete all Vanish data from this phone, or uninstall the app.",
+)
+
+@Composable
+private fun AboutScreen(onClose: () -> Unit) {
+    val uri = LocalUriHandler.current
+    var open by rememberSaveable { mutableStateOf(-1) }
+    Column(
+        Modifier.fillMaxSize().background(Bg).systemBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("About Vanish", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close") }
+        }
+        Text(
+            "Vanish gets your personal information out of the hands of data brokers: companies that collect your name, address, " +
+                "phone, relatives and habits, and sell them. It asks each one, in writing and under the law, to delete what it holds and " +
+                "stop selling it, then keeps after them until they answer.",
+            fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.padding(top = 8.dp),
+        )
+        Text(
+            "It also covers big companies, free official steps like do-not-call lists and credit freezes, breach alerts, and a phone privacy checkup.",
+            fontSize = 14.sp, color = Color.White.copy(alpha = .8f), modifier = Modifier.padding(top = 10.dp),
+        )
+
+        Text("HOW IT WORKS", fontSize = 12.sp, letterSpacing = 1.sp, color = Dim, modifier = Modifier.padding(top = 24.dp, bottom = 4.dp))
+        HOW_IT_WORKS.forEachIndexed { i, (title, text) ->
+            Row(Modifier.padding(vertical = 8.dp)) {
+                Box(Modifier.size(28.dp).background(Mint.copy(alpha = .15f), RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                    Text("${i + 1}", color = Mint, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title, fontWeight = FontWeight.SemiBold)
+                    Text(text, fontSize = 14.sp, color = Color.White.copy(alpha = .75f))
+                }
+            }
+        }
+
+        Text("FAQ", fontSize = 12.sp, letterSpacing = 1.sp, color = Dim, modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
+        FAQS.forEachIndexed { i, (q, a) ->
+            Column(
+                Modifier.fillMaxWidth().padding(vertical = 4.dp).background(CardBg, RoundedCornerShape(12.dp))
+                    .clickable { open = if (open == i) -1 else i }.padding(14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(q, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                    Icon(if (open == i) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, if (open == i) "Hide answer" else "Show answer", tint = Dim)
+                }
+                if (open == i) Text(a, fontSize = 14.sp, color = Color.White.copy(alpha = .8f), modifier = Modifier.padding(top = 8.dp))
+            }
+        }
+
+        Text("MORE FROM THE MAKER", fontSize = 12.sp, letterSpacing = 1.sp, color = Dim, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
+        Text("Vanish is made by Jay. See the other apps he's built on Harbor.", fontSize = 14.sp, color = Color.White.copy(alpha = .8f))
+        Button(onClick = { runCatching { uri.openUri(HARBOR_URL) } }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+            Text("Visit Harbor")
+        }
+        OutlinedButton(onClick = { runCatching { uri.openUri(SOURCE_URL) } }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+            Text("Source code and updates on GitHub")
+        }
+
+        Text(
+            "Built on fuck_data_brokers (MIT licence). Breach checks use XposedOrNot and Have I Been Pwned's Pwned Passwords. " +
+                "Vanish is not legal advice.",
+            fontSize = 12.sp, color = Dim, modifier = Modifier.padding(top = 24.dp),
+        )
+        Text("Version ${appVersion()}", fontSize = 12.sp, color = Dim, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
+    }
 }
