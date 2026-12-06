@@ -169,6 +169,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearPasswordResult() { passwordResult = null }
 
+    /** Result of Settings > Test email connection, shown in a dialog. */
+    var mailTestResult by mutableStateOf<String?>(null)
+
+    fun testMail() = work("Testing your email connection…") {
+        val r = Engine.mailTest(ctx)
+        val steps = r.getJSONArray("steps")
+        val lines = (0 until steps.length()).joinToString("\n\n") { "• " + steps.getString(it) }
+        mailTestResult = (if (r.getBoolean("ok")) "Everything works.\n\n" else "Something is off.\n\n") + lines
+    }
+
     fun wipeEverything() = work("Deleting") {
         Engine.wipe(ctx)
         store.clear()

@@ -642,6 +642,19 @@ private fun SetupScreen(vm: MainViewModel, first: Boolean, onClose: () -> Unit) 
         ) { Text(if (first) "Start" else "Save") }
 
         if (!first) {
+            OutlinedButton(
+                onClick = { vm.testMail() }, enabled = vm.busy == null,
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            ) { Text(if (vm.busy?.startsWith("Testing") == true) "Testing…" else "Test email connection") }
+            Text("Signs in to your mailbox with the saved password and sends nothing. Save changes first.", fontSize = 12.sp, color = Dim)
+            vm.mailTestResult?.let { result ->
+                AlertDialog(
+                    onDismissRequest = { vm.mailTestResult = null },
+                    confirmButton = { TextButton(onClick = { vm.mailTestResult = null }) { Text("OK") } },
+                    title = { Text("Email connection") },
+                    text = { Text(result, modifier = Modifier.verticalScroll(rememberScrollState())) },
+                )
+            }
             TextButton(onClick = { confirmWipe = true }, modifier = Modifier.padding(top = 24.dp)) { Text("Delete all Vanish data from this phone", color = Coral) }
         }
         Text("Version ${appVersion()}", fontSize = 12.sp, color = Color.White.copy(alpha = .4f), modifier = Modifier.padding(top = 12.dp))

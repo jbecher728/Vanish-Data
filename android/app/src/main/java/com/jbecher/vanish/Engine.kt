@@ -51,6 +51,9 @@ object Engine {
     suspend fun tool(context: Context, name: String, args: JSONObject = JSONObject()): Any =
         call(context, "tool", name, args.toString())
 
+    /** Signs in to send and to read mail, step by step, sending nothing. {"ok": bool, "steps": [...]} */
+    suspend fun mailTest(context: Context): JSONObject = call(context, "mail_test") as JSONObject
+
     /** The full routine: refresh brokers, write letters, read replies, chase, and send. */
     suspend fun auto(context: Context, limit: Int, send: Boolean, read: Boolean): JSONObject =
         call(context, "auto", limit, send, read) as JSONObject
