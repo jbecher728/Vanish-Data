@@ -103,7 +103,7 @@ def _open_smtp(profile, password, log=None):
         raise fdb.Oops('No email app password is saved. Add one in Settings.')
     note = log.append if log is not None else (lambda line: None)
     tries = [('587 with STARTTLS', lambda: _starttls(host)), ('465 with TLS', lambda: smtplib.SMTP_SSL(host, 465, local_hostname='localhost', timeout=60, context=ssl.create_default_context()))]
-    cut_off = []
+    cut_off, at_sign_in = [], []
     for label, connect in tries:
         try:
             server = connect()
@@ -124,7 +124,11 @@ def _open_smtp(profile, password, log=None):
         except smtplib.SMTPServerDisconnected as problem:
             server.close()
             note('Port ' + label + ': hung up during sign-in.')
-            cut_off.append(label)
+            at_sign_in.append(label)
+    if at_sign_in:
+        raise fdb.Oops('Your mail server let Vanish connect, then hung up when it signed in. Gmail does that when the password is wrong. '
+                       + PROVIDER_PASSWORD_HELP.get(host, 'It wants an app password, not your normal one.')
+                       + ' Make a new one while signed in as ' + _login_name(profile) + ', paste it in Settings and save.')
     raise fdb.Oops('Your mail server hung up before Vanish could sign in (tried ' + ' and '.join(cut_off) + '). '
                    'This usually means the network is blocking outgoing mail: try again on Wi-Fi, or on mobile data if you were on Wi-Fi. '
                    'Also check the email address in Settings (' + _login_name(profile) + ') and that the mail server field is empty unless your provider needs it.')
@@ -176,7 +180,11 @@ def mail_test(home, password, smtp_host):
                 log.append('Reading replies works (' + host + ').')
         except Exception as problem:
             ok = False
-            log.append('Reading replies: ' + (type(problem).__name__ + ' ' + str(problem)).strip()[:200])
+            text = str(problem)
+            if 'AUTHENTICATIONFAILED' in text or 'Invalid credentials' in text:
+                log.append('Reading replies: your mailbox turned the password down. ' + PROVIDER_PASSWORD_HELP.get(fdb.smtp_host(profile), 'It wants an app password, not your normal one.'))
+            else:
+                log.append('Reading replies: ' + (type(problem).__name__ + ' ' + text).strip()[:200])
         return {'ok': ok, 'steps': log}
     return _run(home, password, smtp_host, work)
 
