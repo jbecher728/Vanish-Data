@@ -1,0 +1,80 @@
+name: Vanish Android app
+
+# Builds the Vanish APK from android/ (with the tool in tool/ inside it) and publishes it as a release.
+# The app itself is standalone: it never talks to this repo.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'tool/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write   # create the release
+
+concurrency:
+  group: android-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    env:
+      VERSION_CODE: ${{ github.run_number }}
+      VERSION_NAME: 0.2.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5   # Chaquopy builds against the same Python version the app embeds
+        with:
+          python-version: '3.12'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Load signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::error::Add the ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD repo secrets first. Without them a release would be signed with a throwaway key, and updating to a properly signed one would mean uninstalling Vanish and losing its data."
+            exit 1
+          fi
+
+      - name: Build APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "Vanish-$VERSION_NAME.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vanish-${{ env.VERSION_NAME }}
+          path: android/Vanish-*.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="vanish-v$VERSION_NAME"
+          gh release create "$tag" "Vanish-$VERSION_NAME.apk" \
+            --target "$GITHUB_SHA" \
+            --title "Vanish $VERSION_NAME (Android)" \
+            --notes "Vanish: standalone Android privacy app. Data broker and company deletion letters sent from your own email, forms, breach alerts and a privacy checklist, all on your phone. Download the APK on your phone and open it to install (allow installs from your browser if asked). Updates install over the previous version."
