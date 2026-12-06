@@ -1,6 +1,7 @@
 name: Vanish Android app
 
-# Builds the Vanish APK from android/ (with the tool in tool/ inside it) and publishes it as a release.
+# Builds the Vanish APK from android/ (with the tool in tool/ inside it). On main it publishes a release;
+# on a pull request it is the check that must pass before auto-merge.
 # The app itself is standalone: it never talks to this repo.
 on:
   push:
@@ -9,13 +10,15 @@ on:
       - 'android/**'
       - 'tool/**'
       - '.github/workflows/android.yml'
+  pull_request:      # builds every pull request as a check; only main publishes a release
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write   # create the release
 
 concurrency:
-  group: android-build
+  group: android-build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -70,6 +73,7 @@ jobs:
           path: android/Vanish-*.apk
 
       - name: Publish release
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
