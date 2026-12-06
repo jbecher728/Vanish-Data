@@ -38,6 +38,13 @@ def _run(home, password, smtp_host, work):
     else:
         os.environ.pop('FDB_IMAP_HOST', None)
     _certs()
+    os.environ.pop('FDB_SMTP_USER', None)
+    try:
+        profile = fdb.load().get('profile') or {}
+        if login_for(profile.get('email')) != profile.get('email'):
+            os.environ['FDB_SMTP_USER'] = login_for(profile['email'])  # the tool's own mail reading uses this too
+    except Exception:
+        pass
     try:
         return json.dumps({'ok': work()}, default=str, ensure_ascii=False)
     except fdb.Oops as problem:
@@ -65,8 +72,18 @@ PROVIDER_PASSWORD_HELP = {
 }
 
 
+def login_for(address):
+    """The name to sign in with. Gmail, Outlook, Yahoo and iCloud deliver you+anything@ to you, but only take
+    the plain address as a sign-in name; Gmail hangs up on the "+" form instead of saying so."""
+    address = str(address or '').strip()
+    local, _, domain = address.rpartition('@')
+    if domain.lower() in fdb.FREE_MAIL and '+' in local:
+        return local.split('+', 1)[0] + '@' + domain
+    return address
+
+
 def _login_name(profile):
-    return os.environ.get('FDB_SMTP_USER') or profile['email']
+    return os.environ.get('FDB_SMTP_USER') or login_for(profile['email'])
 
 
 def _clean_password(host, password):
