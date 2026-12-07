@@ -189,6 +189,183 @@ def mail_test(home, password, smtp_host):
     return _run(home, password, smtp_host, work)
 
 
+# ---------------------------------------------------------------- copies of your data
+# Before a broker deletes, Vanish asks for a copy of what it holds (the "right to know" or "right of access").
+# New letters carry the request; letters written but not sent get it added; brokers already written to get a
+# separate copy request under the same reference, so their answer is matched to the right broker.
+
+import email
+import email.policy
+import imaplib
+
+ACCESS_TEXT = {
+    'ccpa': 'Before you delete it, under sections 1798.100 and 1798.110 of the California Consumer Privacy Act I request a copy of the specific pieces of personal information you hold about me, in a portable and readily usable format, together with the categories of sources it came from, the purposes for which you use it, and the categories of third parties to whom you sold, shared or disclosed it.',
+    'us_other': 'Before you delete it, I request confirmation of whether you hold personal information about me and a copy of it in a portable format, as the privacy laws of many states provide, together with where you obtained it and to whom you have sold or disclosed it.',
+    'pipeda': 'Before you destroy it, under Principle 4.9 of PIPEDA I request access to the personal information you hold about me, an account of its use, and a list of the organizations to which it has been disclosed.',
+    'quebec': 'Before you delete it, under section 27 of the Act respecting the protection of personal information in the private sector, I request access to and a copy of the personal information you hold about me.',
+    'gdpr': 'Before you erase it, under Article 15 of the General Data Protection Regulation I request a copy of the personal data you hold about me with the information listed in Article 15(1), including its source and recipients, and under Article 20 in a structured, commonly used and machine-readable format.',
+    'uk_gdpr': 'Before you erase it, under Article 15 of the UK General Data Protection Regulation I request a copy of the personal data you hold about me with the information listed in Article 15(1), including its source and recipients, and under Article 20 in a structured, commonly used and machine-readable format.',
+    'lgpd': 'Before you eliminate it, under Article 18, items I and II, and Article 19 of the LGPD, I request confirmation that you process my personal data and access to it, in a complete declaration stating its origin, the criteria used and the purpose of the processing.',
+    'policy': 'Before you delete it, I ask for a copy of the personal information you hold about me and where you obtained it.',
+}
+ACCESS_MARK = 'Please send that copy to this address first.'
+ACCESS_TAIL = ACCESS_MARK + ' If you will not provide a copy, delete the information anyway: do not keep it in order to answer this request.'
+COPY_STATES = ('sent', 'acknowledged', 'answered')
+MAX_FILE = 25 * 1024 * 1024
+DATA_WORDS = re.compile(r'\b(?:download|copy of|your (?:personal )?(?:data|information)|access request|right to know|data report|portal)\b', re.I)
+
+
+def _prefs():
+    try:
+        return json.loads((fdb.home() / 'vanish_prefs.json').read_text(encoding='utf-8'))
+    except Exception:
+        return {}
+
+
+def _ask_copy():
+    return _prefs().get('ask_copy', True) is not False
+
+
+def _access_paragraph(law):
+    return ACCESS_TEXT.get(law, ACCESS_TEXT['policy']) + ' ' + ACCESS_TAIL
+
+
+_first_letter = fdb.first_letter
+
+
+def _first_letter_with_copy(profile, broker, law, ref, everything=None):
+    subject, body = _first_letter(profile, broker, law, ref, everything)
+    if _ask_copy() and fdb.LAW_TEXT[law] in body:
+        body = body.replace(fdb.LAW_TEXT[law], fdb.LAW_TEXT[law] + '\n\n' + _access_paragraph(law), 1)
+    return subject, body
+
+
+fdb.first_letter = _first_letter_with_copy
+
+
+def copy_letter(profile, broker, request):
+    law = request['law']
+    subject = 'Request for a copy of my personal information from ' + profile['name'] + ' [' + request['ref'] + ']'
+    body = '\n\n'.join([
+        'To the privacy contact at ' + broker['name'] + ',',
+        'On ' + fdb.day(request['sent_at']) + ' I asked you to delete the personal information you hold about me (reference ' + request['ref'] + ').',
+        _access_paragraph(law),
+        'Details, provided only so that you can locate my records:\n' + '\n'.join(fdb.details(profile)),
+        'If you have already deleted everything, please say so and confirm the date.',
+        'Reference ' + request['ref'] + '.',
+        profile['name'],
+    ])
+    return subject, body
+
+
+def _prepare_copies(state):
+    """Add the copy request to letters not yet sent, and queue one for brokers already written to. Each request
+    is asked once: request['copy'] goes 'asked', then 'received'."""
+    if not _ask_copy() or not state.get('profile'):
+        return 0
+    profile, queued = state['profile'], 0
+    for request in state['requests'].values():
+        if request.get('copy') or request.get('via') == 'form':
+            continue
+        broker = state['brokers'].get(request['broker'])
+        if not broker or not broker.get('email'):
+            continue
+        if request['state'] == 'draft':
+            if ACCESS_MARK not in request['body'] and fdb.LAW_TEXT[request['law']] in request['body']:
+                request['body'] = request['body'].replace(fdb.LAW_TEXT[request['law']], fdb.LAW_TEXT[request['law']] + '\n\n' + _access_paragraph(request['law']), 1)
+                request['draft'] = fdb.write_draft(profile, broker['email'], request['subject'], request['body'], request['ref'], 'request')
+            if ACCESS_MARK in request['body']:
+                request['copy'] = 'asked'
+        elif request['state'] in COPY_STATES and request['sent_at']:
+            subject, body = copy_letter(profile, broker, request)
+            fdb.queue(state, profile, broker, request['ref'], 'copy-request', subject, body)
+            request['copy'] = 'asked'
+            fdb.log(request, 'Copy request written.')
+            queued += 1
+    return queued
+
+
+def _safe_name(name):
+    name = os.path.basename(str(name or '').replace('\\', '/'))
+    name = re.sub(r'[^A-Za-z0-9._ -]+', '_', name).strip(' .') or 'attachment'
+    return name[-120:]
+
+
+def _same_domain(sender, broker_email):
+    a, b = sender.rsplit('@', 1)[-1].lower(), str(broker_email).rsplit('@', 1)[-1].lower()
+    return bool(b) and (a == b or a.endswith('.' + b) or b.endswith('.' + a))
+
+
+def _collect_copies(state, connect=imaplib.IMAP4_SSL):
+    """Save what brokers send back: attachments go to copies/<ref>/ on the phone, and links in a reply about your
+    data are listed (never opened). Only mail from the broker's own domain, under one of your references."""
+    profile = fdb.need_profile(state)
+    asked = {ref: r for ref, r in state['requests'].items() if r.get('copy') and r['sent_at'] and r['state'] != 'draft'}
+    if not asked:
+        return 0
+    seen, found = set(state.get('copies_seen', [])), 0
+    folder = fdb.home() / 'copies'
+    with connect(fdb.imap_host(profile), ssl_context=ssl.create_default_context(), timeout=60) as box:
+        box.login(_login_name(profile), os.environ.get('FDB_SMTP_PASS') or '')
+        box.select('INBOX', readonly=True)
+        for ref, request in asked.items():
+            broker = state['brokers'].get(request['broker'], {})
+            for number in (box.search(None, 'SUBJECT', '"' + ref + '"')[1][0] or b'').split():
+                message = email.message_from_bytes(box.fetch(number, '(BODY.PEEK[])')[1][0][1], policy=email.policy.default)
+                ident, sender = str(message['Message-ID'] or number), fdb.clean_email(message['From'])
+                if ident in seen or not _same_domain(sender, broker.get('email', '')):
+                    continue
+                seen.add(ident)
+                files = []
+                for part in message.iter_attachments():
+                    data = part.get_payload(decode=True) or b''
+                    if not data or len(data) > MAX_FILE:
+                        continue
+                    target = folder / ref / _safe_name(part.get_filename())
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    stem, n = target, 1
+                    while target.exists():
+                        target = stem.with_name(stem.stem + '-' + str(n) + stem.suffix)
+                        n += 1
+                    target.write_bytes(data)
+                    files.append({'name': target.name, 'path': str(target), 'size': len(data), 'type': part.get_content_type()})
+                part = message.get_body(('plain', 'html'))
+                text = part.get_content() if part else ''
+                links = []
+                if DATA_WORDS.search(text or ''):
+                    for url in re.findall(r'https://[^\s<>"\')\]]+', text):
+                        url = url.rstrip('.,;')
+                        if url not in links and 'unsubscribe' not in url.lower():
+                            links.append(url)
+                    links = links[:6]
+                if files or links:
+                    state.setdefault('copies', {}).setdefault(ref, []).append({
+                        'date': str(message['Date'] or ''), 'from': sender, 'subject': str(message['Subject'] or '')[:200],
+                        'files': files, 'links': links})
+                    request['copy'] = 'received'
+                    fdb.log(request, 'Copy of your data received: ' + (str(len(files)) + ' file(s)' if files else 'a link to it') + '.')
+                    found += 1
+    state['copies_seen'] = sorted(seen)
+    return found
+
+
+_inbox = fdb.inbox
+
+
+def _inbox_and_copies(state, password=None, connect=imaplib.IMAP4_SSL):
+    out = _inbox(state, password, connect)
+    try:
+        n = _collect_copies(state, connect)
+        if n:
+            out.append({'ref': '', 'broker': '', 'kind': 'copies', 'answer': None, 'meaning': str(n) + ' copy/copies of your data saved.'})
+    except Exception as problem:
+        out.append({'ref': '', 'broker': '', 'kind': 'copies', 'answer': None, 'meaning': 'Copies were not checked: ' + str(problem)[:120]})
+    return out
+
+
+fdb.inbox = _inbox_and_copies
+
+
 def tool(home, password, smtp_host, name, args_json):
     """Any of the tool's own commands (fdb_setup, fdb_mark_sent, fdb_read_reply, ...)."""
     return _run(home, password, smtp_host, lambda: fdb.call_tool(name, json.loads(args_json or '{}')))
@@ -198,8 +375,13 @@ def auto(home, password, smtp_host, limit, send, read):
     """The weekly routine: refresh the list, write, read replies, chase, send."""
     def work():
         state = fdb.load()
-        done = fdb.routine(state, int(limit), bool(send), bool(read))
+        queued = _prepare_copies(state)
         fdb.save(state)
+        done = fdb.routine(state, int(limit), bool(send), bool(read))
+        _prepare_copies(state)  # letters written during this run already carry the request; this marks them
+        fdb.save(state)
+        done['copy_requests_written'] = queued
+        done['copies_received'] = sum(1 for r in state['requests'].values() if r.get('copy') == 'received')
         return done
     return _run(home, password, smtp_host, work)
 

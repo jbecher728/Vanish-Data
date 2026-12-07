@@ -282,6 +282,14 @@ private fun HomeScreen(vm: MainViewModel, go: (Tab) -> Unit) {
                 TextButton(onClick = { go(Tab.Brokers) }) { Text("Fill in forms") }
             }
         }
+        if ((snap?.copiesAsked ?: 0) > 0) {
+            Section("Copies of your data") {
+                val got = snap!!.copiesReceived.size
+                Text(if (got == 0) "Asked ${snap.copiesAsked} broker(s) for a copy of what they hold on you. Nothing back yet."
+                     else "$got of ${snap.copiesAsked} broker(s) sent back what they hold on you.")
+                if (got > 0) TextButton(onClick = { go(Tab.Brokers) }) { Text("See them under Brokers › Copies") }
+            }
+        }
         val openSteps = vm.officialSteps.size + PHONE_CHECKUP.size - vm.ticked.size
         if (openSteps > 0) {
             Section("More you can do") {
@@ -310,9 +318,14 @@ private fun BrokersScreen(vm: MainViewModel) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             FilterChip(selected = view == "letters", onClick = { view = "letters" }, label = { Text("Letters") }, modifier = Modifier.padding(end = 8.dp))
-            FilterChip(selected = view == "forms", onClick = { view = "forms" }, label = { Text("Forms ($forms)") })
+            FilterChip(selected = view == "forms", onClick = { view = "forms" }, label = { Text("Forms ($forms)") }, modifier = Modifier.padding(end = 8.dp))
+            FilterChip(selected = view == "copies", onClick = { view = "copies" }, label = { Text("Copies (${vm.snapshot?.copiesReceived?.size ?: 0})") })
         }
-        if (view == "letters") LettersList(vm) else FormsList(vm)
+        when (view) {
+            "letters" -> LettersList(vm)
+            "forms" -> FormsList(vm)
+            else -> CopiesList(vm)
+        }
     }
 }
 
@@ -390,6 +403,7 @@ private fun LetterDialog(vm: MainViewModel, r: Request, onClose: () -> Unit) {
                 r.broker?.email?.takeIf { it.isNotBlank() }?.let { Text("To: $it", fontSize = 13.sp) }
                 if (r.sentAt > 0) Text("Sent ${day(r.sentAt)}", fontSize = 13.sp)
                 if (r.dueAt > 0) Text("Answer due ${day(r.dueAt)}", fontSize = 13.sp)
+                CopySection(r)
                 if (r.log.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp)); Text("History", fontWeight = FontWeight.SemiBold)
                     r.log.forEach { Text("• $it", fontSize = 13.sp) }
@@ -593,6 +607,7 @@ private fun SetupScreen(vm: MainViewModel, first: Boolean, onClose: () -> Unit) 
     var limit by rememberSaveable { mutableStateOf(vm.store.limit.toString()) }
     var schedule by rememberSaveable { mutableStateOf(vm.store.schedule) }
     var watch by rememberSaveable { mutableStateOf(vm.store.breachWatch) }
+    var askCopy by rememberSaveable { mutableStateOf(vm.store.askCopy) }
     var confirmWipe by remember { mutableStateOf(false) }
     val hasPassword = vm.store.mailPassword.isNotBlank()
 
@@ -654,9 +669,16 @@ private fun SetupScreen(vm: MainViewModel, first: Boolean, onClose: () -> Unit) 
             }
             Switch(watch, { watch = it })
         }
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Ask for a copy of my data first")
+                Text("Each broker is asked to send what it holds on you before deleting it", fontSize = 12.sp, color = Dim)
+            }
+            Switch(askCopy, { askCopy = it })
+        }
         Button(
             onClick = {
-                vm.saveSetup(name, email, email2, city, region, country, place, password, smtp, limit.toIntOrNull() ?: 25, schedule, watch)
+                vm.saveSetup(name, email, email2, city, region, country, place, password, smtp, limit.toIntOrNull() ?: 25, schedule, watch, askCopy)
                 password = ""
                 if (!first) onClose()
             },
@@ -730,6 +752,8 @@ private val FAQS = listOf(
         "No, never. Use an app password. It's stored encrypted on this phone and only ever sent to your own mail provider.",
     "I use an address like me+vanish@gmail.com" to
         "That's fine. Vanish signs in with the plain address and still sends from the +vanish one, so replies are easy to filter.",
+    "Can I see what brokers have on me?" to
+        "Yes. Vanish asks each broker for a copy of what it holds before deleting it (turn this off in Settings). Files they email back are saved under Brokers › Copies, on this phone only. Brokers in states without a privacy law don't have to answer this part, though many do. Some ask you to prove who you are first; never send an ID.",
     "Some brokers say \"use our web form\"" to
         "They show up under Brokers → Forms. Open the form, use the copy buttons for your details, submit it, then tap \"I submitted it\".",
     "A broker wants a photo ID" to
@@ -811,5 +835,95 @@ private fun AboutScreen(onClose: () -> Unit) {
             fontSize = 12.sp, color = Dim, modifier = Modifier.padding(top = 24.dp),
         )
         Text("Version ${appVersion()}", fontSize = 12.sp, color = Dim, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
+    }
+}
+
+
+// ---------------------------------------------------------------- copies of your data
+
+private fun copyFile(context: android.content.Context, f: CopyFile): java.io.File? =
+    java.io.File(f.path).takeIf { it.exists() }
+
+private fun openCopy(context: android.content.Context, f: CopyFile, share: Boolean) {
+    val file = copyFile(context, f) ?: run { Toast.makeText(context, "That file is gone.", Toast.LENGTH_SHORT).show(); return }
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
+    val type = f.type.ifBlank { "*/*" }
+    val intent = if (share) android.content.Intent(android.content.Intent.ACTION_SEND).setType(type).putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                 else android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, type)
+    intent.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching { context.startActivity(android.content.Intent.createChooser(intent, if (share) "Share" else "Open with")) }
+        .onFailure { Toast.makeText(context, "No app here can open that file.", Toast.LENGTH_SHORT).show() }
+}
+
+private fun sizeWords(bytes: Long) = when {
+    bytes >= 1_048_576 -> String.format(Locale.US, "%.1f MB", bytes / 1_048_576.0)
+    bytes >= 1024 -> "${bytes / 1024} KB"
+    else -> "$bytes bytes"
+}
+
+/** In a letter's popup: whether a copy was asked for, and whatever came back. */
+@Composable
+private fun CopySection(r: Request) {
+    if (r.copy.isEmpty()) return
+    Spacer(Modifier.height(8.dp))
+    Text("Copy of your data", fontWeight = FontWeight.SemiBold)
+    if (r.copies.isEmpty()) {
+        Text("Asked for. Nothing back yet.", fontSize = 13.sp, color = Dim)
+        return
+    }
+    CopyItems(r.copies)
+}
+
+@Composable
+private fun CopyItems(items: List<CopyItem>) {
+    val context = LocalContext.current
+    val uri = LocalUriHandler.current
+    var link by remember { mutableStateOf<String?>(null) }
+    items.forEach { item ->
+        item.files.forEach { f ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Description, null, tint = Mint, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(f.name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(sizeWords(f.size), fontSize = 11.sp, color = Dim)
+                }
+                TextButton(onClick = { openCopy(context, f, share = false) }) { Text("Open") }
+                IconButton(onClick = { openCopy(context, f, share = true) }) { Icon(Icons.Filled.Share, "Share ${f.name}") }
+            }
+        }
+        item.links.forEach { url ->
+            TextButton(onClick = { link = url }, contentPadding = PaddingValues(0.dp)) {
+                Text(url, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    link?.let { url ->
+        AlertDialog(
+            onDismissRequest = { link = null },
+            confirmButton = { TextButton(onClick = { runCatching { uri.openUri(url) }; link = null }) { Text("Open it") } },
+            dismissButton = { TextButton(onClick = { link = null }) { Text("Cancel") } },
+            title = { Text("Open this link?") },
+            text = { Text("$url\n\nOnly open it if it goes to the broker's own website. Never enter a password or upload an ID there.") },
+        )
+    }
+}
+
+/** Brokers › Copies: every broker that sent your data back. */
+@Composable
+private fun CopiesList(vm: MainViewModel) {
+    val snap = vm.snapshot ?: return
+    val got = snap.copiesReceived
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Intro(
+                if (got.isEmpty()) "Nothing back yet. ${snap.copiesAsked} broker(s) were asked for a copy of what they hold on you; " +
+                    "what they send by email is saved here, on this phone only."
+                else "What brokers sent back about you, saved on this phone only. Files are theirs as sent: open them with care."
+            )
+        }
+        items(got, key = { it.ref }) { r ->
+            Section(r.brokerName) { CopyItems(r.copies) }
+        }
     }
 }

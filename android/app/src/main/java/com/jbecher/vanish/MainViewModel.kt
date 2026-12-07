@@ -86,7 +86,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveSetup(
         name: String, email: String, email2: String, city: String, region: String, country: String, place: String,
-        password: String, smtpHost: String, limit: Int, schedule: String, breachWatch: Boolean,
+        password: String, smtpHost: String, limit: Int, schedule: String, breachWatch: Boolean, askCopy: Boolean,
     ) = work("Saving") {
         Engine.tool(ctx, "fdb_setup", JSONObject()
             .put("name", name).put("email", email).put("email2", email2).put("city", city)
@@ -96,6 +96,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         store.limit = limit.coerceIn(1, 200)
         store.schedule = schedule
         store.breachWatch = breachWatch
+        store.askCopy = askCopy
+        java.io.File(Engine.home(ctx), "vanish_prefs.json").writeText(JSONObject().put("ask_copy", askCopy).toString())
         val first = !store.setupDone
         store.setupDone = true
         setupDone = true
