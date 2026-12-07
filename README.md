@@ -21,6 +21,8 @@ No server, no account, no subscription. Everything it knows about you stays on t
 
 ## Install
 
+**[Download the newest Vanish APK](https://github.com/jbecher728/Vanish-Data/releases/latest/download/Vanish.apk)** (this link always gets the latest version).
+
 Open **Releases** on your phone, download the newest `Vanish-*.apk` and open it. Allow installs from your
 browser if Android asks.
 

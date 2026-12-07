@@ -78,7 +78,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="vanish-v$VERSION_NAME"
-          gh release create "$tag" "Vanish-$VERSION_NAME.apk" \
+          # Vanish.apk is the same file under a fixed name, so
+          # https://github.com/jbecher728/Vanish-Data/releases/latest/download/Vanish.apk always gets the newest.
+          cp "Vanish-$VERSION_NAME.apk" Vanish.apk
+          gh release create "$tag" "Vanish-$VERSION_NAME.apk" Vanish.apk \
+            --latest \
             --target "$GITHUB_SHA" \
             --title "Vanish $VERSION_NAME (Android)" \
             --notes "Vanish: standalone Android privacy app. Data broker and company deletion letters sent from your own email, forms, breach alerts and a privacy checklist, all on your phone. Download the APK on your phone and open it to install (allow installs from your browser if asked). Updates install over the previous version."
