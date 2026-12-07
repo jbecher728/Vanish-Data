@@ -113,7 +113,12 @@ private fun App(vm: MainViewModel) {
         containerColor = Bg,
         topBar = {
             TopAppBar(
-                title = { Text("Vanish", fontWeight = FontWeight.Bold) },
+                title = {
+                    Column {
+                        Text("Vanish", fontWeight = FontWeight.Bold)
+                        Text("F*CK DATA BROKERS", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, color = Mint)
+                    }
+                },
                 actions = {
                     IconButton(onClick = { vm.refresh() }) { Icon(Icons.Filled.Refresh, "Refresh") }
                     Box {
@@ -618,6 +623,7 @@ private fun SetupScreen(vm: MainViewModel, first: Boolean, onClose: () -> Unit) 
             Text(if (first) "Welcome to Vanish" else "Settings", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (!first) IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close") }
         }
+        if (first) Text("F*CK DATA BROKERS", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, color = Mint)
         vm.busy?.let { BusyBar(it) }
         vm.error?.let { ErrorBanner(it) { vm.error = null } }
         Text(
@@ -781,6 +787,7 @@ private fun AboutScreen(onClose: () -> Unit) {
             Text("About Vanish", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close") }
         }
+        Text("F*CK DATA BROKERS", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, color = Mint)
         Text(
             "Vanish gets your personal information out of the hands of data brokers: companies that collect your name, address, " +
                 "phone, relatives and habits, and sell them. It asks each one, in writing and under the law, to delete what it holds and " +
