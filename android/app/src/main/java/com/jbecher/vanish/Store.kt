@@ -36,6 +36,11 @@ class Store(context: Context) {
         get() = prefs.getString("schedule", "weekly") ?: "weekly"
         set(v) = prefs.edit().putString("schedule", v).apply()
 
+    /** Ask each broker for a copy of your data before it deletes. Mirrored to vanish_prefs.json for the Python side. */
+    var askCopy: Boolean
+        get() = prefs.getBoolean("ask_copy", true)
+        set(v) = prefs.edit().putBoolean("ask_copy", v).apply()
+
     var breachWatch: Boolean
         get() = prefs.getBoolean("breach_watch", true)
         set(v) = prefs.edit().putBoolean("breach_watch", v).apply()

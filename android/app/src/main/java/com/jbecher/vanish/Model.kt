@@ -36,11 +36,32 @@ data class Request(
     val sentAt: Long,
     val dueAt: Long,
     val log: List<String>,
+    /** "" (not asked), "asked" or "received": the copy of your data this broker was asked for. */
+    val copy: String = "",
+    val copies: List<CopyItem> = emptyList(),
 ) {
     val brokerName get() = broker?.name ?: "Unknown broker"
     /** Same rule as form_waiting() in the Python tool. */
     val formWaiting get() = state == "form" || (state == "draft" && via == "form")
     val overdue get() = state in setOf("sent", "acknowledged", "answered") && dueAt > 0 && dueAt < System.currentTimeMillis() / 1000
+}
+
+data class CopyFile(val name: String, val path: String, val size: Long, val type: String)
+
+/** One reply from a broker carrying your data: saved files and any download links (never opened by Vanish). */
+data class CopyItem(val date: String, val from: String, val subject: String, val files: List<CopyFile>, val links: List<String>) {
+    companion object {
+        fun list(arr: org.json.JSONArray?): List<CopyItem> = if (arr == null) emptyList() else (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            val f = o.optJSONArray("files")
+            val l = o.optJSONArray("links")
+            CopyItem(
+                o.optString("date"), o.optString("from"), o.optString("subject"),
+                f?.let { a -> (0 until a.length()).map { a.getJSONObject(it).let { x -> CopyFile(x.optString("name"), x.optString("path"), x.optLong("size"), x.optString("type")) } } } ?: emptyList(),
+                l?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
+            )
+        }
+    }
 }
 
 data class Snapshot(
@@ -56,6 +77,8 @@ data class Snapshot(
     val forms get() = requests.filter { it.formWaiting }
     val unsentDrafts get() = requests.count { it.state == "draft" && it.via != "form" }
     val finished get() = requests.count { it.state == "done" || it.state == "no_record" }
+    val copiesAsked get() = requests.count { it.copy.isNotEmpty() }
+    val copiesReceived get() = requests.filter { it.copy == "received" }
 
     companion object {
         fun parse(text: String): Snapshot {
@@ -73,6 +96,7 @@ data class Snapshot(
                 if (broker.email.isNotBlank()) withEmail++
                 brokers[id] = broker
             }
+            val copiesJson = root.optJSONObject("copies") ?: JSONObject()
             val reqJson = root.optJSONObject("requests") ?: JSONObject()
             val requests = reqJson.keys().asSequence().map { ref ->
                 val r = reqJson.getJSONObject(ref)
@@ -88,6 +112,8 @@ data class Snapshot(
                     sentAt = r.optLong("sent_at"),
                     dueAt = r.optLong("due_at"),
                     log = logArr?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
+                    copy = r.optString("copy"),
+                    copies = CopyItem.list(copiesJson.optJSONArray(r.optString("ref", ref))),
                 )
             }.sortedBy { it.brokerName.lowercase() }.toList()
             return Snapshot(profile, brokers.size, withEmail, requests)

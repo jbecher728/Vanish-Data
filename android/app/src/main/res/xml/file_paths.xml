@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the copies brokers sent back can be handed to another app (to open or share). -->
+<paths>
+    <files-path name="copies" path="fdb/copies/" />
+</paths>
