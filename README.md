@@ -1,5 +1,7 @@
 # Vanish
 
+**F\*ck Data Brokers.**
+
 An Android app that gets your personal data out of other people's hands, run entirely on your phone.
 No server, no account, no subscription. Everything it knows about you stays on the phone.
 
